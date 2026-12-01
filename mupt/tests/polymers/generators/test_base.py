@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from mupt.interfaces.smiles import primitive_from_smiles
-from mupt.roles import has_SAAMR_roles
+from mupt.mupr.primitives.roles import has_SAAMR_roles
 from mupt.polymers.exceptions import TopologyValidationError
 from mupt.polymers.generators.base import TopologyGenerator
 from mupt.polymers.utils.realize import combine_universes, validate_descriptive_graph
