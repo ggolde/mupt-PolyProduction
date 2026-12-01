@@ -2,7 +2,7 @@
 
 import pytest
 
-from mupt.roles import has_SAAMR_roles
+from mupt.mupr.primitives.roles import has_SAAMR_roles
 from mupt.polymers.exceptions import CompatibilityError
 from mupt.polymers.generators.linear import LinearPolymerGenerator
 from mupt.polymers.generators.star import StarPolymerGenerator

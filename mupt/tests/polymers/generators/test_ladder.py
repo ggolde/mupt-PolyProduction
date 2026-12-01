@@ -5,7 +5,7 @@ import warnings
 import networkx as nx
 import pytest
 
-from mupt.roles import has_SAAMR_roles
+from mupt.mupr.primitives.roles import has_SAAMR_roles
 from mupt.polymers.exceptions import FaceError
 from mupt.polymers.generators.ladder import LadderPolymerGenerator
 from mupt.polymers.models import SequenceAlternating

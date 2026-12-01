@@ -4,7 +4,7 @@ import networkx as nx
 import numpy as np
 import pytest
 
-from mupt.roles import has_SAAMR_roles
+from mupt.mupr.primitives.roles import has_SAAMR_roles
 from mupt.polymers.exceptions import FaceError, TopologyValidationError
 from mupt.polymers.generators.linear import LinearPolymerGenerator
 from mupt.polymers.models import (

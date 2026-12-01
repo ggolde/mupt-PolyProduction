@@ -5,7 +5,7 @@ import pytest
 from networkx import MultiGraph
 
 from mupt.interfaces.smiles import primitive_from_smiles
-from mupt.roles import has_SAAMR_roles
+from mupt.mupr.primitives.roles import has_SAAMR_roles
 from mupt.polymers.exceptions import TopologyValidationError
 from mupt.polymers.rules.faces import free_ports_by_label
 from mupt.polymers.utils.realize import (

@@ -5,7 +5,7 @@ import warnings
 import numpy as np
 import pytest
 
-from mupt.roles import has_SAAMR_roles
+from mupt.mupr.primitives.roles import has_SAAMR_roles
 from mupt.polymers.exceptions import CompatibilityError
 from mupt.polymers.generators.block import BlockCopolymerGenerator
 from mupt.polymers.generators.ladder import LadderPolymerGenerator
