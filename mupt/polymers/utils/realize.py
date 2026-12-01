@@ -16,8 +16,8 @@ from networkx import Graph
 
 from ...mupr.connection import Connector
 from ...mupr.primitives import CompositePrimitive, Primitive, RootPrimitive
-from ...mupr.properties import has_strict_SAAMR_depth
-from ...roles import PrimitiveRole, assign_SAAMR_roles
+from ...mupr.primitives.predicates import has_strict_SAAMR_depth
+from ...mupr.primitives.roles import PrimitiveRole, assign_SAAMR_roles
 
 from .._common import EDGE_BONDS, NODE_UNIT, Node, PortLabel, UnitKey
 from ..exceptions import TopologyValidationError
