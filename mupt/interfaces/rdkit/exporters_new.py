@@ -34,6 +34,51 @@ BONDTYPE_FROM_ORDER: dict[float, BondType] = {
 # or combined with the normal method
 # I do not believe adding external primitives (not satisfying the predicate)
 # into a vertical + horizontal cross section is intuitive behavior
+def cross_section_old(self, predicate: NodePredicate["Primitive"]) -> Graph:
+    """
+    Generate a graph of a "slice" of a subset
+    of sub-Primitives specified by a predicate
+    """
+    multigraph_conversion_made: bool = False
+
+    cross_section = Graph()
+    cross_section.add_nodes_from(primoprogenitors(self, predicate=predicate))
+    visited: dict[Primitive, bool] = dict()
+
+    # DEV: need to make and iterate over static view of nodes to
+    # avoid "dictionary changed size during iteration" RuntimeError
+    for prim_node in tuple(cross_section.nodes):
+        seen_neighbors: set[Primitive] = set()
+        for (
+            our_connector,
+            their_connector,
+            neighbor,
+        ) in prim_node.neighbors_with_connectors(predicate):
+            if visited.get(neighbor, False):
+                continue
+
+            # upconvert to multigraph the first time a duplicate edge is encoutered
+            if (not multigraph_conversion_made) and (neighbor in seen_neighbors):
+                cross_section = MultiGraph(cross_section)
+                multigraph_conversion_made = True
+
+            # should already match if Connectors were allowed to be neighbors,
+            # but it never hurts to double-check
+            assert our_connector.bond_order == their_connector.bond_order
+
+            cross_section.add_edge(
+                prim_node,
+                neighbor,
+                **{BOND_ORDER_ATTR: our_connector.bond_order},
+            )
+            seen_neighbors.add(neighbor)
+
+        # avoids double-counting single edges
+        visited[prim_node] = True
+
+    return cross_section
+
+
 def cross_section_with_linkers(
     primitive: Primitive,
     predicate: NodePredicate[Primitive],
@@ -94,6 +139,96 @@ def cross_section_with_linkers(
 
     return xsec
 
+def cross_section(
+    primitive: Primitive,
+    predicate: NodePredicate[Primitive],
+    add_external_connectors: bool = True,
+    add_free_connectors: bool = True,
+) -> Graph:
+    """
+    Cross-section of a Primitive bounded to its own hierarchy that replaces
+    both free and external connectors with linker nodes that are Connector objects.
+
+    Nodes are the sub-Primitives selected by the predicate (attr LINKER_ATTR=False),
+    plus one Connector node (attr LINKER_ATTR=True) for every Connector which is
+    either free or bonded to something outside the Primitive
+
+    Edges carry only the bond order
+    Upconverted to a MultiGraph if any pair of nodes share more than one connection
+    """
+    # get nodes from predicate
+    nodes: list[Primitive] = list(primoprogenitors(primitive, predicate=predicate))
+    internal: set[Primitive] = set(nodes)
+
+    # init graph
+    cross_section: Graph | MultiGraph = Graph()
+    cross_section.add_nodes_from(nodes, **{LINKER_ATTR: False})
+
+    # loop trackers
+    multigraph_conversion_made: bool = False
+    visited: set[Primitive] = set()
+
+    # controllers
+    neighbor_predicate = None if add_external_connectors else predicate
+
+    # iterate over prims
+    for prim_node in tuple(nodes):
+        seen_neighbors: set[Primitive] = set()
+
+
+        # iterate over connections
+        for our_conn, their_conn, neighbor in prim_node.neighbors_with_connectors():
+            # visited case
+            if neighbor in visited:
+                continue
+
+            # upconvert to multigraph once
+            if (not multigraph_conversion_made) and (neighbor in seen_neighbors):
+                cross_section = MultiGraph(cross_section)
+                multigraph_conversion_made = True
+
+            # double check bond order agrees
+            assert our_conn.bond_order == their_conn.bond_order
+
+            # internal case
+            if neighbor in internal:
+                cross_section.add_edge(
+                    prim_node,
+                    neighbor,
+                    **{BOND_ORDER_ATTR: our_conn.bond_order}
+                )
+            # external case
+            elif add_external_connectors:
+                cross_section.add_node(
+                    our_conn,
+                    **{LINKER_ATTR: True}
+                )
+                cross_section.add_edge(
+                    prim_node,
+                    our_conn,
+                    **{BOND_ORDER_ATTR: our_conn.bond_order}
+                )
+
+            # add neighbor to seen neighbors
+            seen_neighbors.add(neighbor)
+
+        # iterate over free ports
+        if add_free_connectors:
+            for free_conn in prim_node.connections.connectors_free:
+                cross_section.add_node(
+                    free_conn,
+                    **{LINKER_ATTR: True}
+                )
+                cross_section.add_edge(
+                    prim_node,
+                    free_conn,
+                    **{BOND_ORDER_ATTR: free_conn.bond_order}
+                )
+
+        # add nodes to visited & seen AFTER adding edges
+        visited.add(prim_node)
+
+    return cross_section
 
 def atomic_primitive_to_rdkit_atom(atomic_primitive: AtomicPrimitive) -> Atom:
     """Convert an atomic Primitive to an RDKit Atom"""
