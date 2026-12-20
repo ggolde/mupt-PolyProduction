@@ -1,13 +1,35 @@
-"""Exceptions raised during polymer topology generation"""
+"""Exceptions raised while building and querying polymer repeat units"""
 
 
-class FaceError(ValueError):
-    """Raised when face or end-group specifications are missing or inconsistent"""
+#region Connectors
+class ConnectorError(ValueError):
+    """Raised when a unit's free Connectors don't carry valid markers"""
 
 
-class TopologyValidationError(ValueError):
-    """Raised when a descriptive graph can't be realized with a given lexicon"""
+class ConventionError(ValueError):
+    """Raised when connector conventions are invalid, or don't hold for a unit"""
 
 
-class CompatibilityError(TopologyValidationError):
-    """Raised when the faces at a join of two components can't be matched"""
+#region Lexicon
+class LexiconError(Exception):
+    """Base class for errors raised while building or querying a lexicon"""
+
+
+class UnknownUnitError(LexiconError, LookupError):
+    """Raised when a unit label isn't in a lexicon"""
+
+
+class UnknownAxisError(LexiconError, LookupError):
+    """Raised when an isomerism axis isn't defined for a unit"""
+
+
+class IsomerValueError(LexiconError, ValueError):
+    """Raised when a value isn't in an isomerism axis's domain"""
+
+
+class NoMatchingIsomerError(LexiconError, LookupError):
+    """Raised when a query matches no isomer"""
+
+
+class AmbiguousIsomerError(LexiconError, LookupError):
+    """Raised when a query expected to match one isomer matches several"""
