@@ -6,16 +6,16 @@ import pytest
 from rdkit import Chem
 
 from mupt.polymers.conventions import ConnectorConventions, free_connectors
-from mupt.polymers.exceptions import IsomerValueError
+from mupt.polymers.exceptions import ConnectorError, IsomerValueError
 from mupt.polymers.isomers.axes.stereo import (
     BackboneTacticity,
     StereoSense,
     backbone_frame,
     canonical_neighbors,
+    connector_atoms,
     walk_paths,
 )
 from mupt.polymers.isomers.identity import canonical_identity
-from mupt.polymers.isomers.rdkit_io import connector_atoms
 from mupt.polymers.lexicon import UnitEntry
 
 PLUS, MINUS = StereoSense.PLUS, StereoSense.MINUS
@@ -124,6 +124,22 @@ def test_axis_equality() -> None:
 
 
 #region The backbone
+def test_connector_atoms_match_connectors(styrene) -> None:
+    positions = styrene.view.GetConformer().GetPositions()
+    pairs = connector_atoms(styrene.view)
+    assert len(pairs) == len(styrene.connectors)
+
+    for (anchor_idx, linker_idx), conn in zip(pairs, styrene.connectors):
+        assert np.allclose(positions[anchor_idx], conn.anchor.position)
+        assert np.allclose(positions[linker_idx], conn.linker.position)
+
+
+@pytest.mark.parametrize("smiles", ["C[*:1]C", "[*:1][*:2]"])
+def test_connector_atoms_rejects_linkers_not_on_one_real_atom(smiles) -> None:
+    with pytest.raises(ConnectorError, match="exactly one real atom"):
+        connector_atoms(Chem.MolFromSmiles(smiles))
+
+
 def test_walk_path_runs_linker_to_linker(styrene) -> None:
     (first_anchor, first_linker), (second_anchor, second_linker) = connector_atoms(styrene.view)
     (path,) = walk_paths(styrene.view, styrene.walks)

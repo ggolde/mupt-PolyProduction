@@ -10,6 +10,15 @@ class ConventionError(ValueError):
     """Raised when connector conventions are invalid, or don't hold for a unit"""
 
 
+#region Topologies
+class TopologyError(ValueError):
+    """Raised when a topology graph can't be realized: malformed, or naming templates or connectors that don't fit"""
+
+
+class AssemblyWarning(UserWarning):
+    """Warned when realization can't bring a bond's connectors together, so the bond is left stretched"""
+
+
 #region Lexicon
 class LexiconError(Exception):
     """Base class for errors raised while building or querying a lexicon"""
@@ -33,3 +42,8 @@ class NoMatchingIsomerError(LexiconError, LookupError):
 
 class AmbiguousIsomerError(LexiconError, LookupError):
     """Raised when a query expected to match one isomer matches several"""
+
+
+#region Models
+class ModelError(ValueError):
+    """Raised when statistical models don't fit a lexicon, e.g. two models claim one axis of a unit"""

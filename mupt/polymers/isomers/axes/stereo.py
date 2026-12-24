@@ -19,22 +19,24 @@ A center whose side neighbors still tie after the tie-break isn't stereogenic in
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import IntEnum
+from operator import itemgetter
 from typing import TYPE_CHECKING, ClassVar, Optional
 
 from rdkit import Chem
 from rdkit.Chem import Mol
 
+from ....chemistry.rdkit.linkers import anchor_and_linker_idxs, is_linker, num_linkers
 from ....mupr.primitives.primitive import Primitive
 
 from ..._common import Walk
-from ...exceptions import IsomerValueError
+from ...exceptions import ConnectorError, IsomerValueError
 from ..identity import canonical_identity
-from ..rdkit_io import connector_atoms, primitive_from_mol
 from .base import IsomerismAxis
 
 if TYPE_CHECKING:
     from ...lexicon.entry import UnitEntry
 
+type ConnectorAtoms = tuple[int, int]  # (anchor idx, linker idx) of one free Connector in a view
 type Path = list[int]  # atom indices along one walk: entry linker, entry anchor, ..., exit anchor, exit linker
 type Frame = dict[int, tuple[int, ...]]  # backbone stereocenter -> its neighbors in canonical order
 
@@ -92,8 +94,6 @@ class BackboneTacticity(IsomerismAxis[StereoSense]):
         unit: Primitive,
         value: StereoSense,
         entry: "UnitEntry",
-        *,
-        embed_random_seed: int = 0,
     ) -> Primitive:
         _check_sense(value)
 
@@ -108,12 +108,7 @@ class BackboneTacticity(IsomerismAxis[StereoSense]):
         if canonical_identity(target) == canonical_identity(mol):
             return unit
 
-        return primitive_from_mol(
-            target,
-            entry.label,
-            entry.conventions,
-            embed_random_seed=embed_random_seed,
-        )
+        return entry.unit_from_mol(target)
 
     def coerce(self, value: object) -> StereoSense:
         """Accepts StereoSense, 1, -1, "+", "-", "plus" and "minus" (any case)"""
@@ -131,6 +126,23 @@ class BackboneTacticity(IsomerismAxis[StereoSense]):
 
 
 #region The backbone
+def connector_atoms(mol: Mol) -> tuple[ConnectorAtoms, ...]:
+    """
+    The anchor and linker atom indices of each free Connector in a view, in free_connectors order
+
+    Relies on the view's layout (see UnitEntry.view_of): linkers come last, in free_connectors order
+
+    Raises
+    ------
+    ConnectorError
+        If a linker isn't bonded to exactly one real atom
+    """
+    pairs = tuple(sorted(anchor_and_linker_idxs(mol), key=itemgetter(1)))
+    _check_every_linker_matched(mol, pairs)
+
+    return pairs
+
+
 def walk_paths(mol: Mol, walks: Sequence[Walk]) -> list[Path]:
     """
     Atom indices along each walk of a view: entry linker, entry anchor, ..., exit anchor, exit linker
@@ -296,6 +308,16 @@ def _check_sense(sense: object) -> None:
     """Check a value is a StereoSense (coerce friendly input first)"""
     if not isinstance(sense, StereoSense):
         raise IsomerValueError(f"Expected a StereoSense (PLUS or MINUS), got {sense!r}; coerce friendly input first")
+
+
+def _check_every_linker_matched(mol: Mol, pairs: tuple[ConnectorAtoms, ...]) -> None:
+    """Check every linker atom was found bonded to exactly one real atom"""
+    if len(pairs) != (expected := num_linkers(mol)):
+        matched = {linker_idx for _, linker_idx in pairs}
+        unmatched = [atom.GetIdx() for atom in mol.GetAtoms() if is_linker(atom) and atom.GetIdx() not in matched]
+        raise ConnectorError(
+            f"Linker atoms {unmatched} aren't bonded to exactly one real atom ({len(pairs)} of {expected} linkers are)"
+        )
 
 
 def _check_four_neighbors(mol: Mol, center: int) -> None:

@@ -8,16 +8,15 @@ from rdkit import Chem
 
 from mupt.chemistry.rdkit.linkers import is_linker
 
-from mupt.polymers.conventions import DEFAULT_CONNECTOR_CONVENTIONS
 from mupt.polymers.isomers.identity import canonical_identity
-from mupt.polymers.isomers.rdkit_io import primitive_from_smiles, rdkit_view
+from mupt.polymers.lexicon import UnitEntry
 
 CHIRAL_STYRENE = "[*:1]C[C@H](c1ccccc1)[*:2]"
 
 
 @pytest.fixture(scope="module")
 def view():
-    return rdkit_view(primitive_from_smiles(CHIRAL_STYRENE, "sty", DEFAULT_CONNECTOR_CONVENTIONS))
+    return UnitEntry.from_smiles("sty", CHIRAL_STYRENE).view
 
 
 def test_identity_independent_of_atom_order(view) -> None:
@@ -28,7 +27,7 @@ def test_identity_independent_of_atom_order(view) -> None:
 
 def test_identity_independent_of_smiles_order(view) -> None:
     rewritten = Chem.MolToSmiles(Chem.MolFromSmiles(CHIRAL_STYRENE), doRandom=True, canonical=False)
-    other = rdkit_view(primitive_from_smiles(rewritten, "sty", DEFAULT_CONNECTOR_CONVENTIONS))
+    other = UnitEntry.from_smiles("sty", rewritten).view
     assert canonical_identity(other) == canonical_identity(view)
 
 
