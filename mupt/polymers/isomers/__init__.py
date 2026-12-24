@@ -6,6 +6,8 @@ from .keys import (
 )
 from .axes import (
     IsomerismAxis as IsomerismAxis,
+    UNSWAPPED as UNSWAPPED,
+    MarkerSwap as MarkerSwap,
     BackboneTacticity as BackboneTacticity,
     StereoSense as StereoSense,
 )

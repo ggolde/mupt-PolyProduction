@@ -47,13 +47,15 @@ class IsomerismAxis[V: Hashable](ABC):
         ...
 
     @abstractmethod
-    def apply(self, unit: Primitive, value: V, entry: "UnitEntry", *, embed_random_seed: int = 0) -> Primitive:
+    def apply(self, unit: Primitive, value: V, entry: "UnitEntry") -> Primitive:
         """
         Set this axis to a value on a unit
 
         `unit` is the Primitive left by the axes applied before this one. Connectors, walks and paths must come from
         it, through entry.view_of(unit) and entry.conventions.walks(entry.label, unit); never from entry.view,
-        entry.connectors or entry.walks, which describe the base Primitive that an earlier axis may have changed
+        entry.connectors or entry.walks, which describe the base Primitive that an earlier axis may have changed.
+        An axis that needs new geometry edits the view and builds the result with entry.unit_from_mol, which embeds
+        with the entry's seed
 
         Parameters
         ----------
@@ -62,9 +64,7 @@ class IsomerismAxis[V: Hashable](ABC):
         value : V
             A value in this axis's domain
         entry : UnitEntry
-            The unit's entry, for its label and conventions
-        embed_random_seed : int, default 0
-            Seed for any coordinate embedding
+            The unit's entry: its label, conventions, and RDKit conversions (view_of, unit_from_mol)
 
         Returns
         -------
