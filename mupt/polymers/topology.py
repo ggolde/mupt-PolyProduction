@@ -14,7 +14,8 @@ Bonds name connectors by index, not marker, since two connectors of one unit may
 since copying a template keeps its atom order, and so the order of its free connectors
 """
 
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from itertools import permutations
 from typing import Any
 
@@ -23,8 +24,8 @@ from networkx import Graph
 from ..mupr.connection.connectors import Connector
 from ..mupr.primitives.primitive import Primitive
 
-from ._common import Node, Site
-from .conventions import free_connectors
+from ._common import ConnectorSelector, Marker, Node, Site
+from .conventions import free_connectors, is_wildcard
 from .exceptions import ConventionError, LexiconError, TopologyError
 from .isomers.keys import UnitKey
 
@@ -38,18 +39,45 @@ type Templates = Callable[[UnitKey], Primitive]  # e.g. a generator's template()
 
 
 #region Pairing
-def pair_connectors(upstream: Sequence[Connector], downstream: Sequence[Connector]) -> tuple[tuple[int, int], ...]:
+def bondable(a: Connector, b: Connector) -> bool:
+    """
+    Whether two free connectors may bond: Connector.bondable_with, except that a wildcard bonds any marker
+
+    A wildcard (a connector with no marker, see conventions) bonds a connector that has a marker, if their bond types
+    match; two wildcards don't bond each other
+    """
+    if is_wildcard(a) or is_wildcard(b):
+        return (is_wildcard(a) != is_wildcard(b)) and (a.bondtype == b.bondtype)
+
+    return a.bondable_with(b)
+
+
+def pair_connectors(
+    upstream: Sequence[Connector],
+    downstream: Sequence[Connector],
+    *,
+    partial: bool = False,
+) -> tuple[tuple[int, int], ...]:
     """
     The one way to bond each upstream connector to a different downstream connector, all pairs bondable
 
-    Used for every junction (walk exits to the next unit's walk entries) and every join between components
+    Numbered connectors are preferred over wildcards: of the pairings in which every pair is bondable, only those
+    with the fewest bonds through a wildcard are kept, and exactly one must remain. E.g. a cap [*:1]CC[*] bonds a
+    marker-2 connector through its marker-1 connector, leaving its wildcard free. The preference counts wildcard bonds
+    over the whole pairing, so it doesn't depend on connector order
+
+    Used for every junction (walk exits to the next unit's walk entries), every join between components, and every
+    end group (a group of chain-end connectors to its cap's connectors, with partial=True)
 
     Parameters
     ----------
     upstream : Sequence[Connector]
-        The connectors on one side, e.g. a unit's walk exits
+        The connectors on one side, e.g. a unit's walk exits; every one is bonded
     downstream : Sequence[Connector]
         The connectors on the other side, e.g. the next unit's walk entries
+    partial : bool, default False
+        Whether downstream may have more connectors than upstream, the extra ones staying free (e.g. a linker cap's
+        other connector)
 
     Returns
     -------
@@ -59,19 +87,98 @@ def pair_connectors(upstream: Sequence[Connector], downstream: Sequence[Connecto
     Raises
     ------
     ConventionError
-        If either side is empty, the sides differ in length, or there isn't exactly one perfect matching under
-        Connector.bondable_with
+        If either side is empty, the sides differ in length (or downstream is the shorter, if partial), or there
+        isn't exactly one matching of every upstream connector under bondable, once numbered connectors are preferred
     """
-    _check_widths(upstream, downstream)
+    _check_widths(upstream, downstream, partial)
 
-    # N.B.: tries every permutation, which is fine for the widths chains have (1 to 4 connectors)
+    # N.B.: tries every arrangement, which is fine for the widths chains and caps have (1 to 4 connectors)
     matchings = [
-        perm for perm in permutations(range(len(downstream)))
-        if all(upstream[i].bondable_with(downstream[j]) for i, j in enumerate(perm))
+        perm for perm in permutations(range(len(downstream)), len(upstream))
+        if all(bondable(upstream[i], downstream[j]) for i, j in enumerate(perm))
     ]
-    _check_one_matching(matchings, upstream, downstream)
 
-    return tuple(enumerate(matchings[0]))
+    ## numbered connectors before wildcards: keep the matchings with the fewest wildcard bonds
+    wildcard_bonds = [
+        sum(is_wildcard(upstream[i]) or is_wildcard(downstream[j]) for i, j in enumerate(perm))
+        for perm in matchings
+    ]
+    fewest = min(wildcard_bonds, default=0)
+    preferred = [perm for perm, count in zip(matchings, wildcard_bonds) if count == fewest]
+    _check_one_matching(preferred, upstream, downstream, fewest)
+
+    return tuple(enumerate(preferred[0]))
+
+
+#region Grouping
+def group_sites(
+    sites: Sequence[Site],
+    markers: Sequence[Marker],
+    selectors: Iterable[ConnectorSelector],
+) -> tuple[tuple[ConnectorSelector, tuple[Site, ...]], ...]:
+    """
+    The groups of sites that connector selectors pick out, each to get its own instance of what its selector names
+
+    A bare marker m picks each site with marker m as a group of its own. A tuple picks, on each node, one site per
+    marker it lists (as a multiset: (2, 2) is two sites of marker 2); every site of a tuple's markers on that node
+    must make exactly one such group
+
+    Parameters
+    ----------
+    sites : Sequence[Site]
+        The sites to group, e.g. a topology's free sites, or a unit's chain-end connectors
+    markers : Sequence[Marker]
+        The marker of each site
+    selectors : Iterable[ConnectorSelector]
+        The selectors; no marker may appear in two of them
+
+    Returns
+    -------
+    groups : tuple[tuple[ConnectorSelector, tuple[Site, ...]], ...]
+        (selector, sites) per group, ordered by each group's first site in sites; a group's sites follow its
+        selector's markers in sorted order, and sites of one marker keep their order. The selector is returned as
+        given. Sites no selector picks are left out
+
+    Raises
+    ------
+    TypeError, ValueError
+        If the selectors are invalid (see _check_selectors)
+    ConventionError
+        If a node has only part of a tuple's group ("incomplete"), or more than one ("ambiguous")
+    """
+    selectors = tuple(selectors)
+    _check_selectors(selectors)
+    selector_of = {marker: selector for selector in selectors for marker in _as_tuple(selector)}
+    position = {site: i for i, site in enumerate(sites)}
+
+    ## 1) each picked site, by node and selector
+    picked: dict[tuple[Node, ConnectorSelector], dict[Marker, list[Site]]] = {}
+    for site, marker in zip(sites, markers, strict=True):
+        if (selector := selector_of.get(marker)) is not None:
+            picked.setdefault((site[0], selector), {}).setdefault(marker, []).append(site)
+
+    ## 2) groups: one per site for a bare marker, one per node for a tuple
+    groups: list[tuple[ConnectorSelector, tuple[Site, ...]]] = []
+    for (node, selector), by_marker in picked.items():
+        if not isinstance(selector, tuple):
+            groups.extend((selector, (site,)) for site in by_marker[selector])
+            continue
+
+        _check_one_group(node, selector, by_marker)
+        remaining = {marker: list(node_sites) for marker, node_sites in by_marker.items()}
+        groups.append((selector, tuple(remaining[marker].pop(0) for marker in sorted(selector))))
+
+    return tuple(sorted(groups, key=lambda group: min(position[site] for site in group[1])))
+
+
+def _is_marker(marker: object) -> bool:
+    """Whether a value is a marker: an int (not a bool) >= 1"""
+    return isinstance(marker, int) and not isinstance(marker, bool) and (marker >= 1)
+
+
+def _as_tuple(selector: ConnectorSelector) -> tuple[Marker, ...]:
+    """A selector's markers as a tuple"""
+    return selector if isinstance(selector, tuple) else (selector,)
 
 
 #region Reading
@@ -212,48 +319,93 @@ def _check_bondable(site_a: Site, site_b: Site, connectors: dict[Node, tuple[Con
     """Check the two connectors of a bond may bond (compatible markers and bond type)"""
     conn_a = connectors[site_a[0]][site_a[1]]
     conn_b = connectors[site_b[0]][site_b[1]]
-    if not conn_a.bondable_with(conn_b):
+    if not bondable(conn_a, conn_b):
         raise TopologyError(
             f"Bond {(site_a, site_b)!r} joins connectors that can't bond: "
             f"{_describe(conn_a)} and {_describe(conn_b)}"
         )
 
 
-def _check_widths(upstream: Sequence[Connector], downstream: Sequence[Connector]) -> None:
-    """Check two sides to pair are non-empty and equally wide"""
+def _check_selectors(selectors: Iterable[object]) -> None:
+    """
+    Check connector selectors: each a marker (an int >= 1) or a non-empty tuple of them, no marker in two selectors
+
+    Raises
+    ------
+    TypeError
+        If a selector isn't an int or a tuple of ints, or a marker is < 1
+    ValueError
+        If a tuple is empty, or a marker appears in two selectors
+    """
+    seen: dict[Marker, object] = {}
+    for selector in selectors:
+        markers = selector if isinstance(selector, tuple) else (selector,)
+        if not markers:
+            raise ValueError("A connector selector tuple needs at least one marker")
+        if bad := [marker for marker in markers if not _is_marker(marker)]:
+            raise TypeError(f"Connector selectors are markers (ints >= 1) or tuples of them; {selector!r} has {bad}")
+        for marker in set(markers):
+            if marker in seen:
+                raise ValueError(
+                    f"Marker {marker} is in two connector selectors, {seen[marker]!r} and {selector!r}; each marker "
+                    "may be in one"
+                )
+            seen[marker] = selector
+
+
+def _check_widths(upstream: Sequence[Connector], downstream: Sequence[Connector], partial: bool) -> None:
+    """Check two sides to pair are non-empty and equally wide (or downstream wider, if partial)"""
     if not (upstream and downstream):
         raise ConventionError(
             f"Nothing to pair: {len(upstream)} upstream and {len(downstream)} downstream connector(s); "
             "an end may already be capped or bonded"
         )
-    if len(upstream) != len(downstream):
+    if (len(upstream) > len(downstream)) if partial else (len(upstream) != len(downstream)):
         raise ConventionError(
             f"Can't pair {len(upstream)} upstream connector(s) (markers {_markers(upstream)}) with "
             f"{len(downstream)} downstream connector(s) (markers {_markers(downstream)})"
         )
 
 
+def _check_one_group(node: Node, selector: tuple[Marker, ...], by_marker: dict[Marker, list[Site]]) -> None:
+    """Check a node's sites of a tuple selector's markers make exactly one group"""
+    needed, found = Counter(selector), {marker: len(by_marker.get(marker, ())) for marker in set(selector)}
+    if all(found[marker] == needed[marker] for marker in needed):
+        return
+
+    counts = ", ".join(f"{found[marker]} of marker {marker}" for marker in sorted(needed))
+    problem = "more than one group" if all(found[marker] >= needed[marker] for marker in needed) else "only part of one"
+    raise ConventionError(
+        f"Node {node!r} has {counts}, which make {problem} of the connector selector {selector!r}; a tuple selector "
+        "needs exactly one connector of each of its markers (as a multiset) on a node"
+    )
+
+
 def _check_one_matching(
     matchings: list[tuple[int, ...]],
     upstream: Sequence[Connector],
     downstream: Sequence[Connector],
+    wildcard_bonds: int,
 ) -> None:
-    """Check exactly one way to pair the connectors was found"""
+    """Check exactly one way to pair the connectors remains, once numbered connectors are preferred over wildcards"""
     described = f"upstream markers {_markers(upstream)} with downstream markers {_markers(downstream)}"
     if not matchings:
         raise ConventionError(f"No way to bond {described}: no pairing makes every pair bondable")
     if len(matchings) > 1:
+        preference = f", each with {wildcard_bonds} wildcard bond(s)" if wildcard_bonds else ""
         raise ConventionError(
-            f"{len(matchings)} ways to bond {described}; give each strand distinct markers (e.g. 1, 2 and 3, 4) "
-            "so there's only one"
+            f"{len(matchings)} ways to bond {described}{preference}; give the connectors that should bond each other "
+            "distinct, compatible markers so there's only one"
         )
 
 
 #region Messages
 def _markers(connectors: Sequence[Connector]) -> list:
-    """The linker marker of each connector, for messages: the int if there is one, else the set"""
+    """The linker marker of each connector, for messages: the int if there is one, "*" for a wildcard, else the set"""
     return [
-        next(iter(connector.linker.markers)) if (len(connector.linker.markers) == 1) else set(connector.linker.markers)
+        "*" if is_wildcard(connector)
+        else next(iter(connector.linker.markers)) if (len(connector.linker.markers) == 1)
+        else set(connector.linker.markers)
         for connector in connectors
     ]
 

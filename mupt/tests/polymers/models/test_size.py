@@ -9,6 +9,7 @@ from mupt.polymers.models import (
     SizeDistribution,
     SizeFlory,
     SizeMonodisperse,
+    SizePoisson,
     SizeSchulzZimm,
     SizeUniform,
     coerce_size,
@@ -54,7 +55,38 @@ def test_flory_moments(rng) -> None:
     assert pdi == pytest.approx(2 - 1 / 50, rel=0.03)
 
 
-ALL_DISTRIBUTIONS = [SizeMonodisperse(5), SizeUniform(2, 9), SizeSchulzZimm(3, 2.0), SizeFlory(10)]
+def test_poisson_moments(rng) -> None:
+    sizes = SizePoisson(20).sample(50_000, rng)
+    mean, pdi = dp_stats(sizes)
+    assert min(sizes) >= 1
+    assert mean == pytest.approx(20, rel=0.01)
+    assert pdi == pytest.approx(1 + 19 / 20**2, rel=0.005)
+
+
+def test_poisson_of_one_is_all_ones(rng) -> None:
+    assert SizePoisson(1).sample(100, rng) == [1] * 100
+
+
+def test_poisson_small_mean_includes_one(rng) -> None:
+    # N.B.: the shift puts the Poisson's zeros at 1, so a small mean gives mostly 1s and 2s
+    counts = np.bincount(SizePoisson(1.5).sample(20_000, rng))
+    assert counts[0] == 0
+    assert counts[1] / counts.sum() == pytest.approx(np.exp(-0.5), abs=0.01)
+
+
+def test_poisson_is_one_draw_from_the_stream_per_call(rng) -> None:
+    drawn, reference = np.random.default_rng(9), np.random.default_rng(9)
+    SizePoisson(12).sample(50, drawn)
+    reference.poisson(lam=11.0, size=50)
+    assert drawn.bit_generator.state == reference.bit_generator.state
+
+
+def test_poisson_reproduces_with_a_seed() -> None:
+    first = SizePoisson(7.5).sample(20, np.random.default_rng(3))
+    assert SizePoisson(7.5).sample(20, np.random.default_rng(3)) == first
+
+
+ALL_DISTRIBUTIONS = [SizeMonodisperse(5), SizeUniform(2, 9), SizeSchulzZimm(3, 2.0), SizeFlory(10), SizePoisson(4)]
 
 
 @pytest.mark.parametrize("distribution", ALL_DISTRIBUTIONS, ids=repr)
@@ -141,6 +173,9 @@ def test_sample_checks_the_sizes_drawn(sizes, match, rng) -> None:
         (lambda: SizeFlory(0.5), ValueError, "DPn"),
         (lambda: SizeFlory(float("inf")), ValueError, "DPn"),
         (lambda: SizeFlory(None), TypeError, "DPn"),
+        (lambda: SizePoisson(0.5), ValueError, "DPn"),
+        (lambda: SizePoisson(float("nan")), ValueError, "DPn"),
+        (lambda: SizePoisson(True), TypeError, "DPn"),
     ],
 )
 def test_constructors_reject_bad_parameters_by_name(make, error, name) -> None:
@@ -168,6 +203,7 @@ def test_parameters_are_read_only_properties() -> None:
         (SizeUniform(2, 9), "SizeUniform(min_dp=2, max_dp=9)"),
         (SizeSchulzZimm(np.int64(20), 1.5), "SizeSchulzZimm(DPn=20, PDI=1.5)"),
         (SizeFlory(10.5), "SizeFlory(DPn=10.5)"),
+        (SizePoisson(np.int64(4)), "SizePoisson(DPn=4)"),
     ],
 )
 def test_reprs(distribution, expected) -> None:

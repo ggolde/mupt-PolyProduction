@@ -14,7 +14,7 @@ from mupt.chemistry.rdkit.sanitization import sanitized_mol
 from mupt.chemistry.smiles import DEFAULT_SMILES_READ_PARAMS
 from mupt.interfaces.rdkit import primitive_from_rdkit, primitive_to_rdkit
 
-from mupt.polymers.conventions import DEFAULT_CONNECTOR_CONVENTIONS, free_connectors
+from mupt.polymers.conventions import DEFAULT_CONNECTOR_CONVENTIONS, WILDCARD, free_connectors, is_wildcard
 from mupt.polymers.exceptions import (
     AmbiguousIsomerError,
     ConnectorError,
@@ -85,9 +85,13 @@ def test_from_smiles_rejects_real_atom_map_numbers() -> None:
         UnitEntry.from_smiles("sty", "*[CH2:1][CH:2](c1ccccc1)*")
 
 
-def test_from_smiles_rejects_unmapped_linker() -> None:
-    with pytest.raises(ConnectorError, match="without map numbers"):
-        UnitEntry.from_smiles("sty", "[*:1]CC(c1ccccc1)*")
+def test_an_unmapped_linker_is_a_wildcard() -> None:
+    entry = UnitEntry.from_smiles("sty", "[*:1]CC(c1ccccc1)*")
+    connectors = free_connectors(entry.primitive)
+
+    assert entry.conventions.markers(entry.primitive) == (1, WILDCARD)
+    assert is_wildcard(connectors[1]) and not connectors[1].anchor.markers
+    assert entry.walks == ()  # a wildcard is on no walk
 
 
 def test_from_smiles_rejects_unparsable_smiles() -> None:

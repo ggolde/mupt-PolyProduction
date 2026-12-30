@@ -14,7 +14,9 @@ from mupt.polymers.topology import (
     EDGE_BONDS,
     NODE_COMPONENT_IDS,
     NODE_UNIT,
+    bondable,
     free_sites,
+    group_sites,
     pair_connectors,
     validate_topology,
 )
@@ -30,7 +32,8 @@ STY = UnitKey("sty")
 def lexicon() -> Lexicon:
     """styrene, TTSBI with a flip (markers 1 <-> 3: the entries trade strands), and a doubled-marker unit"""
     return Lexicon.from_units(
-        {"sty": STYRENE, "ttsbi": TTSBI, "doubled": DOUBLED},
+        {"sty": STYRENE, "ttsbi": TTSBI, "doubled": DOUBLED, "H": "[*][H]", "link": "[*:2]CCO[*:5]",
+         "wild_link": "[*:1]CC[*]", "two_wild": "[*]CC[*]"},
         axes={"ttsbi": [MarkerSwap({"flipped": (1, 3)})]},
     )
 
@@ -115,8 +118,89 @@ def test_pair_connectors_raises_when_ambiguous(lexicon) -> None:
     exits = [c for c in connectors if _markers([c]) == [2]]
     entries = [c for c in connectors if _markers([c]) == [1]]
 
-    with pytest.raises(ConventionError, match="2 ways to bond"):
+    with pytest.raises(ConventionError, match="2 ways to bond") as error:
         pair_connectors(exits, entries)
+    assert "strand" not in str(error.value) and "wildcard" not in str(error.value)
+
+
+#region Numbered connectors before wildcards
+def test_a_numbered_connector_is_preferred_over_a_wildcard(lexicon) -> None:
+    wild_link = free_connectors(lexicon[UnitKey("wild_link")])  # marker 1, then a wildcard
+    (_, exit_) = free_connectors(lexicon[STY])
+    assert pair_connectors([exit_], wild_link, partial=True) == ((0, 0),)  # 2 bonds 1, not the wildcard
+
+
+def test_the_preference_is_over_the_whole_pairing(lexicon) -> None:
+    wild_link = list(reversed(free_connectors(lexicon[UnitKey("wild_link")])))  # the wildcard first
+    entry, exit_ = free_connectors(lexicon[STY])
+    # N.B.: exit_ bonds 1 or the wildcard, entry only the wildcard; only one pairing bonds both
+    assert pair_connectors([exit_, entry], wild_link) == ((0, 1), (1, 0))
+
+
+def test_wildcards_that_tie_still_raise(lexicon) -> None:
+    (_, exit_) = free_connectors(lexicon[STY])
+    with pytest.raises(ConventionError, match="2 ways to bond.*each with 1 wildcard bond"):
+        pair_connectors([exit_], free_connectors(lexicon[UnitKey("two_wild")]), partial=True)
+
+
+def test_a_wildcard_bonds_any_marker_but_not_a_wildcard(lexicon) -> None:
+    (wildcard,), (entry, exit_) = free_connectors(lexicon[UnitKey("H")]), free_connectors(lexicon[STY])
+    assert bondable(wildcard, entry) and bondable(exit_, wildcard)
+    assert not bondable(wildcard, wildcard)
+    assert bondable(exit_, entry) and not bondable(entry, entry)  # otherwise, Connector.bondable_with
+
+
+def test_partial_pairing_leaves_extra_downstream_connectors_free(lexicon) -> None:
+    link = free_connectors(lexicon[UnitKey("link")])  # markers 2 and 5
+    assert pair_connectors(_entries(lexicon, STY), link, partial=True) == ((0, 0),)
+    with pytest.raises(ConventionError, match="Can't pair 1 upstream"):
+        pair_connectors(_entries(lexicon, STY), link)
+    with pytest.raises(ConventionError, match="Can't pair 2 upstream"):
+        pair_connectors(link, _entries(lexicon, STY), partial=True)  # upstream may not be the wider
+
+
+#region Grouping
+SITES = [(0, 0), (0, 1), (0, 2), (0, 3), (1, 0), (1, 1)]
+MARKERS = [2, 1, 4, 3, 2, 2]
+
+
+def test_a_bare_marker_picks_each_connector_alone() -> None:
+    assert group_sites(SITES, MARKERS, [2]) == ((2, ((0, 0),)), (2, ((1, 0),)), (2, ((1, 1),)))
+
+
+def test_a_tuple_picks_one_connector_per_marker_on_a_node() -> None:
+    assert group_sites(SITES, MARKERS, [(3, 1), 4]) == (((3, 1), ((0, 1), (0, 3))), (4, ((0, 2),)))
+
+
+def test_a_repeated_marker_in_a_tuple_is_a_multiset() -> None:
+    sites, markers = [(0, 0), (0, 1), (1, 0), (1, 1)], [2, 2, 2, 2]
+    assert group_sites(sites, markers, [(2, 2)]) == (((2, 2), ((0, 0), (0, 1))), ((2, 2), ((1, 0), (1, 1))))
+
+
+@pytest.mark.parametrize(("selectors", "match"), [
+    ([(1, 2)], "only part of one"),  # node 1 has two 2s but no 1
+    ([(2, 2), 1], "only part of one"),  # node 0 has one 2
+])
+def test_bad_groups_raise(selectors, match) -> None:
+    with pytest.raises(ConventionError, match=match):
+        group_sites(SITES, MARKERS, selectors)
+
+
+def test_more_than_one_group_on_a_node_raises() -> None:
+    with pytest.raises(ConventionError, match=r"Node 1 has 2 of marker 2, which make more than one group of .* \(2,\)"):
+        group_sites(SITES, MARKERS, [(2,)])
+
+
+@pytest.mark.parametrize(("selectors", "error", "match"), [
+    ([0], TypeError, "ints >= 1"),
+    ([(1, "a")], TypeError, "ints >= 1"),
+    ([True], TypeError, "ints >= 1"),
+    ([()], ValueError, "at least one marker"),
+    ([1, (1, 3)], ValueError, "Marker 1 is in two connector selectors"),
+])
+def test_bad_selectors_raise(selectors, error, match) -> None:
+    with pytest.raises(error, match=match):
+        group_sites(SITES, MARKERS, selectors)
 
 
 #region Reading

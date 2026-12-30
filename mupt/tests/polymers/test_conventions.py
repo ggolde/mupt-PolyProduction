@@ -10,11 +10,15 @@ from mupt.interfaces.rdkit import primitive_from_rdkit
 
 from mupt.polymers.conventions import (
     DEFAULT_CONNECTOR_CONVENTIONS,
+    WILDCARD,
     ConnectorConventions,
+    EntryExit,
     MarkerPairs,
     OddToEven,
     PairedMarkers,
+    connector_marker,
     free_connectors,
+    is_wildcard,
 )
 from mupt.polymers.exceptions import ConnectorError, ConventionError
 
@@ -85,6 +89,40 @@ def test_odd_to_even(markers, walks) -> None:
     assert OddToEven().walks(markers) == walks
 
 
+@pytest.mark.parametrize(
+    "markers, walks",
+    [
+        ((1, 3, 5), ((0, 1), (0, 2))),  # one entry, two exits with different markers
+        ((4, 2, 6), ((0, 1), (2, 1))),  # two entries, one exit
+        ((1, 3, 7), ((0, 1),)),  # 7 is in neither set: a side connector
+        ((2, 3), ()),  # no entry
+    ],
+)
+def test_entry_exit(markers, walks) -> None:
+    assert EntryExit(entries={1, 4, 6}, exits={2, 3, 5}).walks(markers) == walks
+
+
+def test_entry_exit_is_a_value() -> None:
+    rule = EntryExit(entries=[1, 4], exits=(2, 3))
+    assert rule == EntryExit(entries={4, 1}, exits={3, 2})
+    assert hash(rule) == hash(EntryExit(entries={4, 1}, exits={3, 2}))
+    assert rule.entries == frozenset({1, 4})
+    assert repr(rule) == "EntryExit(entries=[1, 4], exits=[2, 3])"
+    assert ConnectorConventions(traversal=rule).traversal is rule
+
+
+@pytest.mark.parametrize(("entries", "exits", "error", "match"), [
+    ({1, 2}, {2, 3}, ConventionError, r"\[2\] are both entries and exits"),
+    ({0}, {2}, ConnectorError, ">= 1"),
+    ({1.0}, {2}, TypeError, "must be ints"),
+    (1, {2}, TypeError, "collection of markers"),
+    ("13", {2}, TypeError, "collection of markers"),
+])
+def test_entry_exit_rejects_bad_markers(entries, exits, error, match) -> None:
+    with pytest.raises(error, match=match):
+        EntryExit(entries=entries, exits=exits)
+
+
 #region ConnectorConventions
 def test_default_conventions() -> None:
     assert ConnectorConventions() == DEFAULT_CONNECTOR_CONVENTIONS
@@ -125,9 +163,30 @@ def test_markers(raw_styrene) -> None:
     assert DEFAULT_CONNECTOR_CONVENTIONS.markers(raw_styrene) == (1, 2)
 
 
-def test_markers_reject_connector_without_marker(raw_styrene) -> None:
+def test_a_connector_without_a_marker_is_a_wildcard(raw_styrene) -> None:
     unit = raw_styrene.copy()
     free_connectors(unit)[0].linker.markers = set()
+    assert DEFAULT_CONNECTOR_CONVENTIONS.markers(unit) == (WILDCARD, 2)
+    assert DEFAULT_CONNECTOR_CONVENTIONS.walks("sty", unit) == ()
+
+    applied = DEFAULT_CONNECTOR_CONVENTIONS.apply_compatibility(unit)
+    assert [connector.anchor.markers for connector in free_connectors(applied)] == [set(), {1}]
+
+
+def test_connector_marker_and_is_wildcard(raw_styrene) -> None:
+    connectors = free_connectors(raw_styrene.copy())
+    connectors[0].linker.markers = set()
+    assert (connector_marker(connectors[0]), connector_marker(connectors[1])) == (WILDCARD, 2)
+    assert (is_wildcard(connectors[0]), is_wildcard(connectors[1])) == (True, False)
+
+    connectors[1].linker.markers = {1, 2}
+    with pytest.raises(ConnectorError, match="at most one linker marker"):
+        connector_marker(connectors[1])
+
+
+def test_markers_reject_several_markers(raw_styrene) -> None:
+    unit = raw_styrene.copy()
+    free_connectors(unit)[0].linker.markers = {1, 3}
     with pytest.raises(ConnectorError, match="'sty'"):
         DEFAULT_CONNECTOR_CONVENTIONS.markers(unit)
 

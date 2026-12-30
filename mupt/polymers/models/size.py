@@ -8,6 +8,7 @@ Sources:
     - Schulz-Zimm (gamma) distribution: Schulz, Z. Phys. Chem. 1939, 43B, 25  doi:10.1515/zpch-1939-4304;
       Zimm, J. Chem. Phys. 1948, 16, 1099  doi:10.1063/1.1746740
     - Flory (most probable) distribution: Flory, J. Am. Chem. Soc. 1936, 58, 1877  doi:10.1021/ja01301a016
+    - Poisson distribution (living polymerization): Flory, J. Am. Chem. Soc. 1940, 62, 1561  doi:10.1021/ja01863a066
 """
 
 import math
@@ -200,6 +201,38 @@ class SizeFlory(SizeDistribution):
 
     def __repr__(self) -> str:
         return f"SizeFlory(DPn={self._DPn})"
+
+
+class SizePoisson(SizeDistribution):
+    """
+    Poisson number distribution, shifted to start at 1, with number-average DPn
+
+    The distribution of a living polymerization, where every chain starts at once and adds units at the same rate:
+    each size is 1 + Poisson(DPn - 1), so every size is at least 1 and the mean is exactly DPn. Its dispersity is
+    1 + (DPn - 1) / DPn^2, close to 1 for long chains. Also a natural distribution for counts of independent events,
+    e.g. branch points per molecule
+
+    Parameters
+    ----------
+    DPn : float
+        The number-average degree of polymerization; at least 1 (DPn = 1 gives every size as 1)
+    """
+
+    def __init__(self, DPn: float) -> None:
+        _check_real_at_least("DPn", DPn, 1)
+        self._DPn = _native(DPn)
+
+    @property
+    def DPn(self) -> float:
+        """The number-average degree of polymerization"""
+        return self._DPn
+
+    def _sample(self, n_chains: int, rng: np.random.Generator) -> np.ndarray:
+        # N.B.: one Poisson draw per chain, whatever DPn (numpy draws nothing from the stream for a mean of 0)
+        return 1 + rng.poisson(lam=float(self._DPn) - 1.0, size=n_chains)
+
+    def __repr__(self) -> str:
+        return f"SizePoisson(DPn={self._DPn})"
 
 
 #region Coercion

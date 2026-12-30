@@ -15,8 +15,8 @@ class TopologyError(ValueError):
     """Raised when a topology graph can't be realized: malformed, or naming templates or connectors that don't fit"""
 
 
-class AssemblyWarning(UserWarning):
-    """Warned when realization can't bring a bond's connectors together, so the bond is left stretched"""
+class UnknownComponentError(LookupError):
+    """Raised when a key's component path doesn't name a component of a composite generator"""
 
 
 #region Lexicon

@@ -7,6 +7,11 @@ in SMILES, e.g. [*:1]CC(c1ccccc1)[*:2]). Two rules turn those markers into chemi
 * a compatibility rule gives the markers each marker may bond to; it's written onto each Connector's anchor markers,
   so the core Connector.bondable_with enforces it
 * a traversal rule gives a unit's walks: (entry, exit) pairs of its free Connectors, along which a chain runs
+
+A free Connector with no marker (an unnumbered "*" linker, e.g. [*]C) is a wildcard: it may bond a Connector with any
+marker, so one cap like [*][H] fits every chain end. The core's bondable_with doesn't know wildcards, so pairing goes
+through topology.bondable, and topology.pair_connectors prefers numbered connectors over wildcards when a group could
+pair several ways. Rules see a wildcard's marker as WILDCARD (0): it has no partners and is on no walk
 """
 
 from abc import ABC, abstractmethod
@@ -20,6 +25,8 @@ from ..mupr.primitives.primitive import Primitive
 
 from ._common import Marker, UnitLabel, Walk
 from .exceptions import ConnectorError, ConventionError
+
+WILDCARD: Marker = 0  # the marker a wildcard Connector (an unnumbered "*" linker) reads as; never a real marker
 
 
 def free_connectors(unit: Primitive) -> tuple[Connector, ...]:
@@ -144,6 +151,55 @@ class OddToEven(TraversalRule):
 
 
 @dataclass(frozen=True)
+class EntryExit(TraversalRule):
+    """
+    A traversal rule from marker roles: a walk from every connector with an entry marker to every connector with an
+    exit marker
+
+    For chains whose junctions vary in width, which OddToEven can't describe (its walks run from m to m + 1 only, so
+    one entry can't lead to exits with different markers). E.g. with entries {1, 4, 6} and exits {2, 3, 5},
+    [*:1]Cc1cc([*:3])c([*:5])cc1 has the walks 1 -> 3 and 1 -> 5, and [*:4]c1ccc([*:2])cc1[*:6] has 4 -> 2 and 6 -> 2,
+    so alternating them gives junctions of two bonds, then one.
+
+    Markers in neither set are side connectors, on no walk. N.B.: on a ladder unit every entry walks to every exit, so
+    strands aren't kept apart (1 -> 4 and 3 -> 2 as well); OddToEven keeps them apart
+
+    Parameters
+    ----------
+    entries : Iterable[Marker]
+        The markers of connectors a chain enters a unit through
+    exits : Iterable[Marker]
+        The markers of connectors a chain leaves a unit through; must share no marker with entries
+
+    Raises
+    ------
+    TypeError, ConnectorError
+        If a marker isn't an int >= 1
+    ConventionError
+        If a marker is both an entry and an exit
+    """
+    entries: frozenset[Marker]
+    exits: frozenset[Marker]
+
+    def __post_init__(self) -> None:
+        for name in ("entries", "exits"):
+            object.__setattr__(self, name, _as_marker_set(getattr(self, name), name))
+        _check_entry_exit_disjoint(self.entries, self.exits)
+
+    def walks(self, markers: tuple[Marker, ...]) -> tuple[Walk, ...]:
+        return tuple(
+            (entry, exit_)
+            for entry, entry_marker in enumerate(markers)
+            if entry_marker in self.entries
+            for exit_, exit_marker in enumerate(markers)
+            if exit_marker in self.exits
+        )
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(entries={sorted(self.entries)}, exits={sorted(self.exits)})"
+
+
+@dataclass(frozen=True)
 class _FunctionTraversal(TraversalRule):
     """A plain function used as a traversal rule"""
     function: Callable[[tuple[Marker, ...]], Iterable[Walk]]
@@ -153,6 +209,30 @@ class _FunctionTraversal(TraversalRule):
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({_function_name(self.function)})"
+
+
+def is_wildcard(connector: Connector) -> bool:
+    """Whether a free Connector is a wildcard: its linker has no marker (an unnumbered "*" in SMILES)"""
+    return not connector.linker.markers
+
+
+def connector_marker(connector: Connector) -> Marker:
+    """
+    A free Connector's one marker, or WILDCARD for a wildcard
+
+    Raises
+    ------
+    ConnectorError
+        If the Connector's linker has several markers
+    """
+    markers = connector.linker.markers
+    if not markers:
+        return WILDCARD
+    if len(markers) != 1:
+        raise ConnectorError(f"A free Connector needs at most one linker marker, got {sorted(markers)}")
+
+    (marker,) = markers
+    return marker
 
 
 #region ConnectorConventions
@@ -198,12 +278,12 @@ class ConnectorConventions:
 
     def markers(self, unit: Primitive) -> tuple[Marker, ...]:
         """
-        The marker of each of a unit's free Connectors, in free_connectors order
+        The marker of each of a unit's free Connectors, in free_connectors order; WILDCARD for a wildcard
 
         Raises
         ------
         ConnectorError
-            If a free Connector doesn't have exactly one integer linker marker >= 1
+            If a free Connector has several linker markers, or one that isn't an int >= 1
         """
         return tuple(
             _connector_marker(connector, idx, unit)
@@ -219,7 +299,7 @@ class ConnectorConventions:
 
     def apply_compatibility(self, unit: Primitive) -> Primitive:
         """
-        Set each free Connector's anchor markers to the partners of its marker
+        Set each free Connector's anchor markers to the partners of its marker (none for a wildcard)
 
         Never mutates its argument (templates are shared): returns `unit` itself if every anchor already matches,
         and otherwise a copy with the anchors set. Linker markers are never changed
@@ -234,7 +314,8 @@ class ConnectorConventions:
         ## 1) the anchor markers each free Connector should have
         markers = self.markers(unit)
         self._check_symmetric(markers, unit)
-        targets = [set(self.partners(marker)) for marker in markers]
+        # N.B.: a wildcard's anchor stays empty; topology.bondable matches it to any marker
+        targets = [set() if (marker == WILDCARD) else set(self.partners(marker)) for marker in markers]
 
         if all(
             connector.anchor.markers == target
@@ -271,7 +352,7 @@ class ConnectorConventions:
     #region ConnectorConventions validation
     def _check_symmetric(self, markers: tuple[Marker, ...], unit: Primitive) -> None:
         """Check the compatibility rule is symmetric over the markers present on a unit"""
-        for marker in sorted(set(markers)):
+        for marker in sorted(set(markers) - {WILDCARD}):
             for partner in sorted(self.partners(marker)):
                 if marker not in self.partners(partner):
                     raise ConventionError(
@@ -287,6 +368,26 @@ def _check_marker(marker: Any) -> None:
         raise TypeError(f"Connector markers must be ints, not {type(marker).__name__} ({marker!r})")
     if marker < 1:
         raise ConnectorError(f"Connector markers must be >= 1, not {marker}")
+
+
+def _as_marker_set(markers: Any, name: str) -> frozenset[Marker]:
+    """A collection of markers as a frozenset, each marker checked"""
+    if isinstance(markers, (str, bytes)) or not isinstance(markers, Iterable):
+        raise TypeError(f"EntryExit {name} must be a collection of markers, not {type(markers).__name__} ({markers!r})")
+    markers = frozenset(markers)
+    for marker in markers:
+        _check_marker(marker)
+
+    return markers
+
+
+def _check_entry_exit_disjoint(entries: frozenset[Marker], exits: frozenset[Marker]) -> None:
+    """Check no marker is both an entry and an exit"""
+    if shared := sorted(entries & exits):
+        raise ConventionError(
+            f"Marker(s) {shared} are both entries and exits (entries {sorted(entries)}, exits {sorted(exits)}); "
+            "each marker has one role"
+        )
 
 
 def _check_marker_in_table(marker: Marker, table: Mapping[Marker, frozenset[Marker]]) -> None:
@@ -357,12 +458,14 @@ def _check_walks(
 
 
 def _connector_marker(connector: Connector, idx: int, unit: Primitive) -> Marker:
-    """The single linker marker of a free Connector, checked"""
+    """The single linker marker of a free Connector, checked; WILDCARD for a wildcard"""
     markers = connector.linker.markers
+    if not markers:
+        return WILDCARD
     if len(markers) != 1:
         raise ConnectorError(
             f"Free Connector {idx} of unit {unit.label!r} has linker markers {markers}; each free Connector needs "
-            "exactly one integer marker, e.g. from a linker map number in SMILES like [*:1]CC[*:2]"
+            "one integer marker (e.g. from a linker map number in SMILES like [*:1]CC[*:2]), or none for a wildcard"
         )
 
     (marker,) = markers

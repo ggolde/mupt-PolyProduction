@@ -98,15 +98,16 @@ class UnitEntry:
         """
         An entry for a unit given as SMILES with mapped linkers (e.g. [*:1]CC(c1ccccc1)[*:2])
 
-        Each "*" linker must carry its Connector's marker as a map number; no real atom may have one. The SMILES is
-        parsed, made H-explicit, embedded (respecting its stereo) and imported once, here
+        Each "*" linker carries its Connector's marker as a map number, or none for a wildcard (see conventions); no
+        real atom may have one. The SMILES is parsed, made H-explicit, embedded (respecting its stereo) and imported
+        once, here
 
         Raises
         ------
         ValueError
             If RDKit can't parse or embed the SMILES
         ConnectorError
-            If a real atom has a map number, or a linker has none
+            If a real atom has a map number
         """
         mol = MolFromSmiles(smiles, params=DEFAULT_SMILES_READ_PARAMS)
         _check_parsed(mol, smiles, label)
@@ -218,7 +219,7 @@ class UnitEntry:
         ValueError
             If RDKit can't embed the Mol
         ConnectorError
-            If a real atom has a map number, or a linker has none
+            If a real atom has a map number
         """
         return _import_unit(mol, self._label, self._conventions, self._embed_random_seed)
 
@@ -588,7 +589,7 @@ def _check_parsed(mol: Mol | None, smiles: str, label: UnitLabel) -> None:
 
 
 def _check_map_numbers(mol: Mol, label: UnitLabel) -> None:
-    """Check every linker has a map number (its marker), and no real atom has one"""
+    """Check no real atom has a map number: markers belong on the linkers (an unnumbered linker is a wildcard)"""
     mapped_real_atoms = [
         atom.GetIdx()
         for atom in mol.GetAtoms()
@@ -598,15 +599,4 @@ def _check_map_numbers(mol: Mol, label: UnitLabel) -> None:
         raise ConnectorError(
             f"Unit {label!r} has map numbers on real atoms {mapped_real_atoms}; markers belong on the '*' linkers, "
             f"e.g. {_linker_form(mol)}"
-        )
-
-    unmapped_linkers = [
-        atom.GetIdx()
-        for atom in mol.GetAtoms()
-        if is_linker(atom) and not atom.GetAtomMapNum()
-    ]
-    if unmapped_linkers:
-        raise ConnectorError(
-            f"Unit {label!r} has linkers {unmapped_linkers} without map numbers; each '*' linker needs its "
-            "Connector's marker as a map number, e.g. [*:1]CC[*:2]"
         )

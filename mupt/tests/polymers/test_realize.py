@@ -1,26 +1,25 @@
 """Tests for realization: topology graphs to Primitive hierarchies, bonds, component composites, roles and geometry"""
 
-import warnings
 from dataclasses import replace
 
 import numpy as np
 import pytest
 from networkx import Graph
 from rdkit import Chem
-from rdkit.Chem import rdMolTransforms
 
 from mupt.interfaces.rdkit.exporters import primitive_to_rdkit
 from mupt.mupr.primitives.roles import PrimitiveRole
-from mupt.polymers.exceptions import AssemblyWarning, TopologyError
+from mupt.polymers.exceptions import TopologyError
 from mupt.polymers.isomers import UnitKey
 from mupt.polymers.conventions import free_connectors
 from mupt.polymers.lexicon import Lexicon
-from mupt.polymers.realize import MAX_LENGTH_ERROR, combine_universes, realize_topology, realize_universe
+from mupt.polymers.realize import combine_universes, realize_topology, realize_universe
 from mupt.polymers.topology import EDGE_BONDS, NODE_COMPONENT_IDS, NODE_UNIT, pair_connectors
 
 STYRENE = "[*:1]CC(c1ccccc1)[*:2]"
 TTSBI = "C12(CC(C)(C)c3cc(O[*:2])c(O[*:4])cc31)CC(C)(C)c1cc(O[*:1])c(O[*:3])cc12"
 TFTPN = "N#Cc1c([*:1])c([*:3])c(C#N)c([*:2])c1[*:4]"  # the PIM-1 partner of TTSBI: its F positions as connectors
+METHYLENE = "[*:1]C[*:2]"  # both connectors on one atom: two copies' anchors coincide
 TRIMER_SMILES = "c1ccc(C(CC(C[*:1])c2ccccc2)CC(c2ccccc2)[*:2])cc1"
 
 STY = UnitKey("sty")
@@ -28,14 +27,14 @@ STY = UnitKey("sty")
 
 @pytest.fixture(scope="module")
 def lexicon() -> Lexicon:
-    """styrene, and the two PIM-1 ladder units"""
-    return Lexicon.from_units({"sty": STYRENE, "ttsbi": TTSBI, "tftpn": TFTPN})
+    """styrene, methylene, and the two PIM-1 ladder units"""
+    return Lexicon.from_units({"sty": STYRENE, "ch2": METHYLENE, "ttsbi": TTSBI, "tftpn": TFTPN})
 
 
-def _styrene_path(n: int) -> Graph:
-    """A styrene chain: each unit's exit (connector 1) bonded to the next unit's entry (connector 0)"""
+def _styrene_path(n: int, key: UnitKey = STY) -> Graph:
+    """A chain of one unit (styrene by default): each unit's exit (connector 1) bonded to the next unit's entry (connector 0)"""
     G = Graph()
-    G.add_nodes_from((node, {NODE_UNIT: STY}) for node in range(n))
+    G.add_nodes_from((node, {NODE_UNIT: key}) for node in range(n))
     for node in range(n - 1):
         G.add_edge(node, node + 1, **{EDGE_BONDS: (((node, 1), (node + 1, 0)),)})
     return G
@@ -77,12 +76,9 @@ def _positions(unit) -> np.ndarray:
     return np.array([leaf.shape.centroid for leaf in unit.leaves])
 
 
-def _closest_heavy_atoms(mol: Chem.Mol) -> float:
-    positions = mol.GetConformer().GetPositions()
-    heavy = positions[[atom.GetIdx() for atom in mol.GetAtoms() if atom.GetAtomicNum() > 1]]
-    distances = np.linalg.norm(heavy[:, None] - heavy[None], axis=-1)
-    np.fill_diagonal(distances, np.inf)
-    return float(distances.min())
+def _connector_geometry(unit) -> np.ndarray:
+    """Every connector's anchor and linker positions, in connector order"""
+    return np.array([(c.anchor.position, c.linker.position) for c in unit.connections.connectors])
 
 
 def _inter_unit_bonds(chain) -> int:
@@ -195,90 +191,54 @@ def test_realize_universe_and_combine_universes(lexicon) -> None:
     assert len(Chem.GetMolFrags(mol)) == 3
 
 
-#region Geometry
-def test_the_first_unit_keeps_its_template_coordinates(lexicon) -> None:
+#region Geometry: nothing moves
+def test_no_unit_moves(lexicon) -> None:
     chain = realize_topology(_styrene_path(3), lexicon.__getitem__)
-    assert np.allclose(_positions(chain.children[0]), _positions(lexicon[STY]))
-    assert not np.allclose(_positions(chain.children[1]), _positions(lexicon[STY]))
-
-
-def test_a_styrene_20mer_has_no_clashes(lexicon) -> None:
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", AssemblyWarning)
-        mol = _export(realize_topology(_styrene_path(20), lexicon.__getitem__))
-
-    assert len(Chem.GetMolFrags(mol)) == 1
-    assert _closest_heavy_atoms(mol) > 1.3
-
-
-def _junction_geometry(mol: Chem.Mol) -> tuple[list[float], list[float]]:
-    """Every bond between two residues: its length, and the C-O-C angle at its oxygen"""
-    residue = {atom.GetIdx(): atom.GetPDBResidueInfo().GetResidueNumber() for atom in mol.GetAtoms()}
-    conformer = mol.GetConformer()
-    lengths, angles = [], []
-    for bond in mol.GetBonds():
-        begin, end = bond.GetBeginAtom(), bond.GetEndAtom()
-        if residue[begin.GetIdx()] == residue[end.GetIdx()]:
-            continue
-        oxygen, carbon = (begin, end) if (begin.GetSymbol() == "O") else (end, begin)
-        (ring_carbon,) = [atom for atom in oxygen.GetNeighbors() if atom.GetIdx() != carbon.GetIdx()]
-        lengths.append(rdMolTransforms.GetBondLength(conformer, oxygen.GetIdx(), carbon.GetIdx()))
-        angles.append(rdMolTransforms.GetAngleDeg(conformer, ring_carbon.GetIdx(), oxygen.GetIdx(), carbon.GetIdx()))
-    return lengths, angles
-
-
-def test_a_pim_ladder_bonds_both_strands(lexicon) -> None:
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", AssemblyWarning)
-        chain = realize_topology(_pim_ladder(lexicon, 4), lexicon.__getitem__)
-
-    assert _inter_unit_bonds(chain) == 6
-    assert len(chain.connections.connectors_free) == 4  # both strands free at each end
-    assert len(Chem.GetMolFrags(_export(chain))) == 1
-
-
-def test_a_pim_ladder_keeps_its_bond_lengths(lexicon) -> None:
-    # N.B.: the embedded TTSBI's two exit linker points are 5.6 Å apart, where the dioxin ring needs 1.4 Å, so the
-    # junction is placed to keep bond lengths rather than to anti-align its connectors
-    mol = _export(realize_topology(_pim_ladder(lexicon, 6), lexicon.__getitem__))
-    lengths, angles = _junction_geometry(mol)
-
-    assert len(lengths) == 10
-    assert np.allclose(lengths, 1.45, atol=0.05)  # the mean of the O and C connectors' bond lengths
-    assert all(110 < angle < 130 for angle in angles)  # C-O-C in a dioxin ring is about 117 degrees
-    assert _closest_heavy_atoms(mol) > 1.1  # the nearest pair is a C≡N triple bond
-
-
-def test_a_ring_closes(lexicon) -> None:
-    G = _styrene_path(4)
-    G.add_edge(3, 0, **{EDGE_BONDS: (((3, 1), (0, 0)),)})
-
-    with pytest.warns(AssemblyWarning, match=r"1 bond\(s\)"):  # the closing bond is stretched
-        chain = realize_topology(G, lexicon.__getitem__)
-
-    assert len(chain.connections.connectors_free) == 0
-    assert Chem.RemoveHs(_export(chain)).GetRingInfo().NumRings() == 5  # four phenyls and the backbone ring
-
-
-#region align_coords=False
-def test_without_aligning_no_unit_moves(lexicon) -> None:
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", AssemblyWarning)
-        chain = realize_topology(_styrene_path(3), lexicon.__getitem__, align_coords=False)
 
     assert all(np.allclose(_positions(unit), _positions(lexicon[STY])) for unit in chain.children)
     assert _smiles(_export(chain)) == TRIMER_SMILES
 
 
-def test_without_aligning_a_ladder_bonds_without_moving_or_warning(lexicon) -> None:
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", AssemblyWarning)
-        chain = realize_topology(_pim_ladder(lexicon, 3), lexicon.__getitem__, align_coords=False)
+def test_connectors_keep_their_template_geometry(lexicon) -> None:
+    chain = realize_topology(_styrene_path(3), lexicon.__getitem__)
 
-    assert _inter_unit_bonds(chain) == 4
-    for unit, label in zip(chain.children, ("ttsbi", "tftpn", "ttsbi")):
+    assert all(np.allclose(_connector_geometry(unit), _connector_geometry(lexicon[STY])) for unit in chain.children)
+    inter_unit = [  # connectors bonded to another unit
+        c for unit in chain.children for c in unit.connections.connectors_bound if unit not in c.neighbor.holder.path
+    ]
+    assert len(inter_unit) == 4
+    assert not any(c.is_antialigned(c.neighbor) for c in inter_unit)  # bonded, not yet placed
+
+
+def test_a_pim_ladder_bonds_both_strands_without_moving(lexicon) -> None:
+    chain = realize_topology(_pim_ladder(lexicon, 4), lexicon.__getitem__)
+
+    assert _inter_unit_bonds(chain) == 6
+    assert len(chain.connections.connectors_free) == 4  # both strands free at each end
+    assert len(Chem.GetMolFrags(_export(chain))) == 1
+    for unit, label in zip(chain.children, ("ttsbi", "tftpn", "ttsbi", "tftpn")):
         assert np.allclose(_positions(unit), _positions(lexicon[UnitKey(label)]))
+        assert np.allclose(_connector_geometry(unit), _connector_geometry(lexicon[UnitKey(label)]))
 
 
-def test_max_length_error_is_in_angstroms() -> None:
-    assert 0 < MAX_LENGTH_ERROR < 1
+def test_a_ring_closes(lexicon) -> None:
+    G = _styrene_path(4)
+    G.add_edge(3, 0, **{EDGE_BONDS: (((3, 1), (0, 0)),)})
+    chain = realize_topology(G, lexicon.__getitem__)
+
+    assert len(chain.connections.connectors_free) == 0
+    assert Chem.RemoveHs(_export(chain)).GetRingInfo().NumRings() == 5  # four phenyls and the backbone ring
+
+
+def test_units_whose_connectors_share_an_atom_bond(lexicon) -> None:
+    # N.B.: re-aiming connectors at each other failed here, since the two copies' anchors coincide
+    chain = realize_topology(_styrene_path(4, UnitKey("ch2")), lexicon.__getitem__)
+
+    assert _inter_unit_bonds(chain) == 3
+    assert _smiles(_export(chain)) == _smiles(Chem.MolFromSmiles("[*:1]CCCC[*:2]"))
+
+
+def test_a_realized_chain_copies(lexicon) -> None:
+    # N.B.: its bonds aren't anti-aligned, so this relies on copy() relinking without checking alignment
+    copy = realize_topology(_pim_ladder(lexicon, 3), lexicon.__getitem__).copy()
+    assert _inter_unit_bonds(copy) == 4

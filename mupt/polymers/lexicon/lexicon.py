@@ -7,7 +7,7 @@ from typing import ClassVar, Optional
 from ...mupr.primitives.primitive import Primitive
 
 from .._common import AxisName, UnitLabel, Walk
-from ..conventions import DEFAULT_CONNECTOR_CONVENTIONS, ConnectorConventions
+from ..conventions import DEFAULT_CONNECTOR_CONVENTIONS, WILDCARD, ConnectorConventions
 from ..exceptions import (
     AmbiguousIsomerError,
     ConventionError,
@@ -298,6 +298,7 @@ class Lexicon:
             marker
             for entry in self._entries.values()
             for marker in self._conventions.markers(entry.primitive)
+            if marker != WILDCARD  # N.B.: a wildcard has no partners to check
         })
         for marker in markers:
             for partner in self._conventions.partners(marker):
