@@ -43,7 +43,12 @@ class PrimitiveRole(Enum):
     UNASSIGNED = "unassigned"
     UNIVERSE = "universe"
     SEGMENT = "segment"
+    # GG: component role is useful for 2nd level API
+    COMPONENT = "component" # between chains and units
     RESIDUE = "residue"
+    # GG: a unit alias just bc I prefer the naming scheme
+    # could make the str also "unit" for both for consistency
+    UNIT = "residue" # alias of RESIDUE
     PARTICLE = "particle"
 
     # TB: may consider an alias system like in trees.render for UX; low priority

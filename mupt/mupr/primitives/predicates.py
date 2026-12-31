@@ -8,6 +8,7 @@ Most commonly used for search, filtering, and selecting a working level of resol
 from typing import Callable
 
 from .primitive import Primitive
+from .roles import PrimitiveRole, role_value_of
 from .root import RootPrimitive
 from .composite import CompositePrimitive
 
@@ -17,7 +18,7 @@ from .simple.atomic import AtomicPrimitive
 from .primitives_legacy import PrimitiveLegacy
 
 
-# Subtype-based properties
+#region Subtype-based properties
 # TB: some of these may be suited to be method of Primitive, w/ wrapped calls here
 def is_simple(prim: Primitive) -> bool:
     """Whether a Primitive has no internal structure"""
@@ -43,8 +44,19 @@ def subroot(prim: Primitive) -> bool:
     """Whether this Primitive's parent is a RootPrimitive"""
     return isinstance(prim.parent, RootPrimitive)
 
+#region Role properties
+def has_role_factory(role: PrimitiveRole) -> Callable[["PrimitiveLegacy | Primitive"], bool]:
+    """Create predicates for whether a Primitive has a particular role (an alias matches its canonical role)"""
 
-# Hierarchy properties
+    def has_role(prim: "PrimitiveLegacy | Primitive") -> bool:
+        return role_value_of(prim) == role.value
+
+    has_role.__doc__ = f"""
+    Whether a Primitive has the {role.name} role ({role.value!r})"""
+
+    return has_role
+
+#region Hierarchy properties
 def has_depth_factory(depth: int) -> Callable[["Primitive"], bool]:
     """Create predicates for whether a Primitive has a particular depth"""
 
@@ -98,7 +110,7 @@ def is_laminar(prim: Primitive) -> bool:
         return True
 
 
-# Atom-based properties
+#region Atom-based properties
 def is_atom(prim: Primitive) -> bool:
     """Whether a Primitive represents a single atom from the periodic table"""
     return isinstance(prim, AtomicPrimitive)
@@ -135,7 +147,7 @@ def is_atomizable(prim: Primitive) -> bool:
         return True
 
 
-# SAAMR properties - TODO: update to modern Primitive in interfaces stack
+#region SAAMR properties - TODO: update to modern Primitive in interfaces stack
 # GG: FLAG/PATCH PrimitiveLegacy has an is_atom property, Primitive uses the is_atom predicate
 def _is_atom_either(prim: "PrimitiveLegacy | Primitive") -> bool:
     """Whether a Primitive represents a single atom, for both PrimitiveLegacy and Primitive"""
