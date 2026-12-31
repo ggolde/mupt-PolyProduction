@@ -4,21 +4,14 @@ from typing import Callable
 
 from ...mupr.primitives.primitive import Primitive
 from ...mupr.primitives.roles import PrimitiveRole
-from ...mupr.primitives.predicates import is_atom
+from ...mupr.primitives.predicates import is_atom, has_role_factory
 
 # GG: FLAG:DEV the strategy here is to have
 # a single function validate a SAAMR-like MuPT heirarchy
 # a produce flattened consumable mappings from it
 
 #region Role predicates
-# GG: kept here while SAAMR handling is interface-only
-# can transfer to mupr.predicates later
-def has_role_factory(role: PrimitiveRole) -> Callable[[Primitive], bool]:
-    """Create predicates for whether a Primitive has a given role"""
-    def has_role(prim: Primitive) -> bool:
-        return prim.role == role.value
-    return has_role
-
+# GG: migrated has_role_factory to predicates
 is_universe = has_role_factory(PrimitiveRole.UNIVERSE)
 is_segment = has_role_factory(PrimitiveRole.SEGMENT)
 is_residue = has_role_factory(PrimitiveRole.RESIDUE)
