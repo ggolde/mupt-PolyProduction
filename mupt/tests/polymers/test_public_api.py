@@ -23,6 +23,11 @@ def test_every_subpackage_name_is_reexported(subpackage) -> None:
         assert getattr(mupt.polymers, name) is getattr(subpackage, name), name
 
 
+def test_models_reexports_every_isomerism_name() -> None:
+    for name in _public_names(isomerism):
+        assert getattr(models, name) is getattr(isomerism, name), name
+
+
 @pytest.mark.parametrize(("module", "names"), [
     (realize, ["realize_topology", "realize_universe", "combine_universes"]),
     (topology, ["NODE_UNIT", "NODE_COMPONENT_IDS", "EDGE_BONDS", "GRAPH_ENDS", "pair_connectors", "free_sites",

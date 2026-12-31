@@ -72,7 +72,7 @@ class UnitGenerator(SimpleGenerator):
         """The key of the one node of every graph"""
         return self._key
 
-    def generate_topology(self, rng: np.random.Generator) -> Graph:
+    def _generate_topology(self, rng: np.random.Generator) -> Graph:
         G = Graph(**{GRAPH_ENDS: dict(self._ends)})
         G.add_node(0, **{NODE_UNIT: self._key})
         return G

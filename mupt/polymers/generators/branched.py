@@ -141,7 +141,7 @@ class BranchedGenerator(CompositeGenerator):
         """The branch-point components the model can place, from the root on"""
         return self._placeable
 
-    def generate_topology(self, rng: np.random.Generator) -> Graph:
+    def _generate_topology(self, rng: np.random.Generator) -> Graph:
         """
         Draw one branched molecule: N branch points wired by uniform random attachment, strands between them, a leaf
         strand on every exit left open, and end groups on the leaf strands' free ends

@@ -217,7 +217,7 @@ class TreeGenerator(SimpleGenerator):
         """A branch unit's exits: its distinct walk exits, in walk order, which its children attach to"""
         return self._exits[label]
 
-    def generate_topology(self, rng: np.random.Generator) -> Graph:
+    def _generate_topology(self, rng: np.random.Generator) -> Graph:
         """
         Draw one tree: the core, then each generation breadth first, then the end groups on the last one's exits
 

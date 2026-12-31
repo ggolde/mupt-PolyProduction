@@ -60,7 +60,7 @@ class SeriesGenerator(CompositeGenerator):
         """The component labels in the order they're joined"""
         return self._order
 
-    def generate_topology(self, rng: np.random.Generator) -> Graph:
+    def _generate_topology(self, rng: np.random.Generator) -> Graph:
         """
         Draw one series: each component in order, each one's end joined to the next one's start
 

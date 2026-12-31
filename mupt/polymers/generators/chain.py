@@ -178,7 +178,7 @@ class ChainGenerator(SimpleGenerator):
         """A repeat key's exits: its distinct walk exits, in walk order, as indices into its free connectors"""
         return self._sides[(key, "end")]
 
-    def generate_topology(self, rng: np.random.Generator) -> Graph:
+    def _generate_topology(self, rng: np.random.Generator) -> Graph:
         """
         Draw one chain: a path of units, each one's exits bonded to the next one's entries, with its end groups
 

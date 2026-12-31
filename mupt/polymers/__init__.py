@@ -102,7 +102,7 @@ from .models import (
     currents as currents,
     stationary_distribution as stationary_distribution,
 )
-from .models.isomerism import (
+from .models import (  # isomerism models, re-exported by models
     AcrossGaps as AcrossGaps,
     Atactic as Atactic,
     IsomerismModel as IsomerismModel,

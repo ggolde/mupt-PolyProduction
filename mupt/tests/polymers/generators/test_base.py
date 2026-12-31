@@ -32,7 +32,7 @@ class _StyrenePaths(TopologyGenerator):
     def template(self, key):
         return self.lexicon[key]
 
-    def generate_topology(self, rng: np.random.Generator) -> Graph:
+    def _generate_topology(self, rng: np.random.Generator) -> Graph:
         n_units = int(rng.integers(1, 6))
         G = Graph()
         G.add_nodes_from((node, {NODE_UNIT: STY}) for node in range(n_units))
@@ -48,6 +48,18 @@ def generator() -> _StyrenePaths:
 
 def _sizes(graphs: list[Graph]) -> list[int]:
     return [G.number_of_nodes() for G in graphs]
+
+
+#region One topology
+def test_one_topology_takes_a_seed(generator) -> None:
+    assert _sizes([generator.generate_topology(7)]) == _sizes(generator.generate_topologies(1, seed=7))
+    assert isinstance(generator.generate_topology(), Graph)  # None: a fresh stream
+
+
+def test_one_topology_continues_a_generator_s_stream(generator) -> None:
+    rng = np.random.default_rng(3)
+    drawn = [generator.generate_topology(rng) for _ in range(5)]
+    assert _sizes(drawn) == _sizes(generator.generate_topologies(5, seed=3))
 
 
 #region Batches
@@ -97,7 +109,7 @@ def test_realize_into_a_universe_combines(generator) -> None:
 class _Homopolymer(SimpleGenerator):
     """A minimal simple generator: a fixed styrene dimer"""
 
-    def generate_topology(self, rng: np.random.Generator) -> Graph:
+    def _generate_topology(self, rng: np.random.Generator) -> Graph:
         G = Graph()
         G.add_nodes_from((node, {NODE_UNIT: STY}) for node in range(2))
         G.add_edge(0, 1, **{EDGE_BONDS: (((0, 1), (1, 0)),)})
@@ -139,7 +151,7 @@ def test_a_simple_generator_needs_a_lexicon() -> None:
 class _Side(CompositeGenerator):
     """A minimal composite: one graph of every component, side by side and unjoined, namespaced as composites will"""
 
-    def generate_topology(self, rng: np.random.Generator) -> Graph:
+    def _generate_topology(self, rng: np.random.Generator) -> Graph:
         G = Graph()
         for instance, (label, component) in enumerate(self.components.items()):
             part = relabel_nodes(component.generate_topology(rng), lambda node: G.number_of_nodes() + node)

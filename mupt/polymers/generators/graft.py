@@ -130,7 +130,7 @@ class GraftGenerator(CompositeGenerator):
         """Whether free backbone connectors no selector picks may stay free"""
         return self._allow_free
 
-    def generate_topology(self, rng: np.random.Generator) -> Graph:
+    def _generate_topology(self, rng: np.random.Generator) -> Graph:
         """
         Draw one graft: the backbone, then a side chain on each group of its free connectors that draws one
 

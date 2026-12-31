@@ -44,7 +44,7 @@ def strand() -> ChainGenerator:
 class _Probe(CompositeGenerator):
     """A composite whose generation is a test's own calls to the helpers"""
 
-    def generate_topology(self, rng: np.random.Generator) -> Graph:
+    def _generate_topology(self, rng: np.random.Generator) -> Graph:
         raise NotImplementedError
 
 

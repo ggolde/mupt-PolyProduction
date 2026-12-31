@@ -16,6 +16,9 @@ Subpackages
 -----------
 isomerism
     Models drawing the isomer of each unit in a chain, and the planning helpers a generator calls
+
+Every public name of the modules and of isomerism is re-exported here, e.g. `from mupt.polymers.models import
+Isotactic, SequenceRandom, SizeFlory`
 """
 
 from .growth import (
@@ -48,4 +51,26 @@ from .size import (
     SizeSchulzZimm as SizeSchulzZimm,
     SizeUniform as SizeUniform,
     coerce_size as coerce_size,
+)
+from .isomerism import (
+    AcrossGaps as AcrossGaps,
+    Atactic as Atactic,
+    IsomerismModel as IsomerismModel,
+    Isotactic as Isotactic,
+    RegioMarkov as RegioMarkov,
+    RegioModel as RegioModel,
+    RegioRandom as RegioRandom,
+    SyndiospecificSite as SyndiospecificSite,
+    Syndiotactic as Syndiotactic,
+    TacticityBernoullian as TacticityBernoullian,
+    TacticityConstant as TacticityConstant,
+    TacticityEnantiomorphicSite as TacticityEnantiomorphicSite,
+    TacticityMarkov as TacticityMarkov,
+    TacticityModel as TacticityModel,
+    axes_by_unit as axes_by_unit,
+    configs_to_diads as configs_to_diads,
+    draw_isomers as draw_isomers,
+    gaps_between as gaps_between,
+    meso_fraction as meso_fraction,
+    restarts_after_gaps as restarts_after_gaps,
 )

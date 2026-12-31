@@ -6,7 +6,7 @@ and how its units join. Each call to generate_topology() draws one topology grap
 turns a batch of them into a universe (see realize.py). Realized units keep their template coordinates; placing
 chains is left to the placement module.
 
-    TopologyGenerator       the interface: template(key) and generate_topology(rng); batches and realization
+    TopologyGenerator       the interface: template(key) and _generate_topology(rng); seeding, batches and realization
     SimpleGenerator         built from one Lexicon, e.g. UnitGenerator, ChainGenerator and TreeGenerator
     CompositeGenerator      built from other generators (its components), e.g. SeriesGenerator, GraftGenerator and
                             BranchedGenerator
@@ -38,8 +38,9 @@ class TopologyGenerator(ABC):
     """
     Abstract base class for topology generators
 
-    Subclasses implement generate_topology(), which draws ONE topology graph, and template(), which looks up the
-    template of every key those graphs use. Batches and realization are handled here. Most generators subclass
+    Subclasses implement _generate_topology(rng), which draws ONE topology graph from a numpy Generator, and
+    template(), which looks up the template of every key those graphs use. Seeding, batches and realization are
+    handled here. Most generators subclass
     SimpleGenerator or CompositeGenerator instead, which implement template()
     """
 
@@ -48,13 +49,21 @@ class TopologyGenerator(ABC):
         """The (shared) template of a key this generator's graphs use; copy it before changing it"""
         ...
 
-    @abstractmethod
-    def generate_topology(self, rng: np.random.Generator) -> Graph:
+    def generate_topology(self, seed: SeedLike = None) -> Graph:
         """
-        Draw one topology graph, taking any random numbers from rng
+        Draw one topology graph
 
-        Public so that composites can call it on their components, in one stream
+        Parameters
+        ----------
+        seed : SeedLike, optional
+            A seed, or a Generator whose stream is continued (as composites pass to their components, so a whole
+            molecule draws from one stream); None draws from a fresh, unseeded stream
         """
+        return self._generate_topology(as_rng(seed))
+
+    @abstractmethod
+    def _generate_topology(self, rng: np.random.Generator) -> Graph:
+        """Draw one topology graph, taking any random numbers from rng"""
         ...
 
     def generate_topologies(self, n: int, seed: SeedLike = None) -> list[Graph]:
@@ -71,7 +80,7 @@ class TopologyGenerator(ABC):
         _check_count(n)
 
         rng = as_rng(seed)
-        return [self.generate_topology(rng) for _ in range(n)]
+        return [self._generate_topology(rng) for _ in range(n)]
 
     def realize(
         self,
@@ -107,7 +116,7 @@ class SimpleGenerator(TopologyGenerator):
     """
     Abstract base class for generators built from one lexicon, e.g. UnitGenerator, ChainGenerator and TreeGenerator
 
-    Subclasses build their lexicon (adding any axes first), pass it to __init__, and implement generate_topology().
+    Subclasses build their lexicon (adding any axes first), pass it to __init__, and implement _generate_topology().
     Every template is built here, so embedding failures surface at construction
 
     Parameters
@@ -145,7 +154,7 @@ class CompositeGenerator(TopologyGenerator):
     Abstract base class for generators built from other generators (their components), e.g. SeriesGenerator,
     GraftGenerator and BranchedGenerator
 
-    Subclasses implement generate_topology(), adding components' graphs and joining their ends. Each component's keys
+    Subclasses implement _generate_topology(), adding components' graphs and joining their ends. Each component's keys
     are namespaced by prefixing its label to UnitKey.component, and template() strips that label and forwards the
     lookup to the component, so component lexicons are never merged and nested composites route one level at a time.
 
